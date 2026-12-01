@@ -72,3 +72,47 @@ J'ai lancé `git rebase origin/develop`. Git s'est arrêté sur un conflit dans 
 - Au lieu de résoudre à la main un conflit sur des commits déjà fusionnés, j'ai abandonné le rebase et replacé ma branche sur `origin/develop`. Une branche de sauvegarde du `develop` local a été gardée avant de le réaligner.
 - Après cela, `pytest` donnait 21 tests passés et `ruff` ne signalait aucune erreur. Le correctif a ensuite été fait sur une base saine (PR #63).
 - Leçon : faire `git fetch` puis mettre `develop` à jour avant chaque nouvelle branche, ne jamais commiter sur `develop`, et vérifier le numéro d'une issue avant de l'écrire dans `Closes #...` (voir l'incident 1).
+
+## Incident 2 : un nom en double dans le CSV écrase les notes (version 1.0.0)
+
+Issue de suivi : #70, signalée par ANGE-DARLENE. Correction : PR #71 (vers main) et PR #72 (retour vers develop). Version publiée : v1.0.1.
+
+### Constat
+
+Dans la version publiée 1.0.0, `lire_csv` stockait chaque étudiant dans un dictionnaire indexé par son nom. Si le même nom apparaissait deux fois dans le fichier CSV, la deuxième ligne remplaçait la première sans aucun message : des notes disparaissaient en silence. Un test écrit avant la correction le montrait : une lecture de `Abena;12`, `Bella;10`, `Abena;15` ne levait aucune erreur.
+
+### Commandes utilisées
+
+Un bug dans la version publiée se corrige dans une branche `hotfix` créée depuis `main`, pas depuis `develop` :
+
+    git switch main
+    git pull
+    git switch -c hotfix/1.0.1
+
+Trois commits ont été faits, dans cet ordre : le test qui échoue sans la correction, la correction (`lire_csv` lève une `ValueError` si un nom est déjà présent), puis le passage à la version 1.0.1 dans `pyproject.toml` et `gestion_notes/__init__.py`. Le hook `commit-msg` a vérifié le format des messages. Puis :
+
+    git push -u origin hotfix/1.0.1
+    gh pr create --base main --head hotfix/1.0.1 ... --body "... Closes #70"
+    gh pr review 71 --approve        (par une autre personne)
+    gh pr merge 71 --merge
+    git switch main
+    git pull
+    git tag -a v1.0.1 -m "Version 1.0.1 : refuse un nom en double dans le CSV"
+    git push origin v1.0.1
+
+Le tag a déclenché le workflow Release, qui a publié la release v1.0.1 automatiquement. Le workflow Pages avait démarré avant la création du tag : je l'ai relancé avec `gh run rerun`, et son journal affiche bien `(version v1.0.1)`.
+
+### Report dans develop et conflit
+
+Le hotfix a été reporté dans develop par une PR (#72). Elle présentait un conflit : pendant ce temps, develop avait reçu une autre correction dans les mêmes fichiers (messages clairs pour les notes invalides, PR #63). Sans force-push, j'ai fusionné develop dans la branche du hotfix :
+
+    git switch hotfix/1.0.1
+    git merge origin/develop
+
+J'ai gardé les deux corrections dans `gestion_notes/lecture.py` et `tests/test_lecture.py`, vérifié avec `python -m pytest -q` (24 tests) et `python -m ruff check .`, puis commité et poussé. La CI est repassée au vert, la PR a été ré-approuvée par une autre personne, puis fusionnée.
+
+### Correction et leçon
+
+- Un nom en double déclenche maintenant une erreur qui indique la ligne et le nom.
+- La version 1.0.1 est publiée (release et tag `v1.0.1`), le site affiche cette version, et main et develop contiennent la correction.
+- Leçon : poser le tag avant que le workflow Pages ne construise la page, sinon la page affiche l'ancienne version et il faut relancer le workflow. Un hotfix doit aussi être reporté dans develop rapidement pour limiter les conflits.
